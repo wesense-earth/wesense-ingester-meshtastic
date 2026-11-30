@@ -19,7 +19,7 @@ protobuf==6.33.5
 ptyprocess==0.7.0
 pyobjc-core==13.1
 pyobjc-framework-Cocoa==13.1
-pyobjc-framework-CoreBluetooth==12.2.2
+pyobjc-framework-CoreBluetooth==13.1
 pyobjc-framework-libdispatch==13.1
 Pypubsub==4.0.7
 PyQRCode==1.2.1
