@@ -830,22 +830,11 @@ class MeshtasticIngester:
             client.on_connect = self.create_connect_callback(region)
             client.on_message = self.create_message_callback(region)
 
-            retry_delay = 5
-            max_retries = 3
-            for attempt in range(max_retries + 1):
-                try:
-                    client.connect(config["broker"], config.get("port", 1883), 60)
-                    client.loop_start()
-                    self._source_clients.append(client)
-                    print(f"[{region}] Connected to {config['broker']}")
-                    break
-                except (ConnectionRefusedError, OSError) as e:
-                    if attempt < max_retries:
-                        print(f"[{region}] Broker not available ({e}), retrying in {retry_delay}s")
-                        time.sleep(retry_delay)
-                        retry_delay = min(retry_delay * 2, 60)
-                    else:
-                        print(f"[{region}] Broker unreachable after {max_retries} retries, skipping")
+            # connect_async: paho's loop retries until the broker is up, e.g. after a host reboot.
+            client.connect_async(config["broker"], config.get("port", 1883), 60)
+            client.loop_start()
+            self._source_clients.append(client)
+            print(f"[{region}] Connecting to {config['broker']}")
 
         print(f"\nAll decoders running. Press Ctrl+C to stop.")
 
