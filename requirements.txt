@@ -15,7 +15,7 @@ packaging==26.4
 paho-mqtt==2.2.0
 pexpect==4.9.0
 propcache==0.5.4
-protobuf==6.33.5
+protobuf==7.37.0
 ptyprocess==0.7.0
 pyobjc-core==13.1
 pyobjc-framework-Cocoa==13.1
