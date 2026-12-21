@@ -10,7 +10,7 @@ frozenlist==1.8.0
 idna==3.22
 clickhouse-connect==1.14.0
 meshtastic==2.7.11
-multidict==6.9.1
+multidict==7.3.0
 packaging==26.4
 paho-mqtt==2.2.0
 pexpect==4.9.0
