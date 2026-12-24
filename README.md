@@ -1,6 +1,6 @@
 # WeSense Ingester - Meshtastic
 
-Decodes environmental sensor data from Meshtastic mesh networks. Subscribes to public and community Meshtastic MQTT brokers, decodes protobuf, correlates position + telemetry, reverse geocodes, and publishes to ClickHouse and MQTT.
+Decodes environmental sensor data from Meshtastic mesh networks. Subscribes to public and community Meshtastic MQTT brokers, decodes protobuf, correlates position + telemetry, reverse geocodes, and publishes to ClickHouse and MQTT. Nodes that send environmental readings also have their battery level and voltage published; a battery level over 100 means the node is on external power or charging.
 
 > For detailed documentation, see the [Wiki](https://github.com/wesense-earth/wesense-ingester-meshtastic/wiki).
 > Read on for a project overview and quick install instructions.

@@ -55,6 +55,10 @@ DATA_SOURCE_NAME = "Meshtastic"
 
 PENDING_TELEMETRY_MAX_AGE = 7 * 24 * 3600  # 7 days
 FUTURE_TIMESTAMP_TOLERANCE = 30  # seconds
+
+# A node's battery and voltage are published while it has sent environmental readings this recently
+DEVICE_READINGS_ENV_WINDOW = 24 * 60 * 60
+DEVICE_READING_TYPES = ("battery_level", "voltage")
 STATS_INTERVAL = int(os.getenv("STATS_INTERVAL", "10"))
 CLASSIFICATION_CACHE_INTERVAL = int(os.getenv("CLASSIFICATION_CACHE_INTERVAL", "900"))  # 15 min
 
@@ -397,7 +401,7 @@ class MeshtasticIngester:
         reading_type: str, value: float, unit: str, timestamp: int,
     ) -> None:
         """
-        Process a single environmental reading through the pipeline.
+        Process a single reading through the pipeline.
 
         Position correlation is Meshtastic-specific and happens here before
         handing off to the pipeline. If position is unknown, the reading is
@@ -446,9 +450,9 @@ class MeshtasticIngester:
         if not processed:
             return
 
-        # Track last environmental reading time
+        # Track last environmental reading time (battery and voltage describe the node, not the air)
         cache_updated = False
-        if "last_env_time" not in position or timestamp > position.get("last_env_time", 0):
+        if reading_type not in DEVICE_READING_TYPES and timestamp > position.get("last_env_time", 0):
             position["last_env_time"] = timestamp
             cache_updated = True
             if region not in self._save_counter:
@@ -584,63 +588,72 @@ class MeshtasticIngester:
             telemetry = telemetry_pb2.Telemetry()
             telemetry.ParseFromString(decoded.payload)
 
+            readings = []
+
             if telemetry.HasField("device_metrics"):
                 self.stats[region]["device_telemetry"] += 1
                 dm = telemetry.device_metrics
-                node_name = node_id
-                if node_id in self.stats[region]["positions"]:
-                    node_name = self.stats[region]["positions"][node_id].get("name") or node_id
+                position = self.stats[region]["positions"].get(node_id) or {}
+                node_name = position.get("name") or node_id
                 self.logger.info(
                     "DEVICE_TELEMETRY | node=%s | region=%s | battery=%s%% | voltage=%sV",
                     node_name, region, dm.battery_level, dm.voltage,
                 )
+                # Only environmental sensors: any other node would be a map entry with just a battery
+                recent_env = telemetry.time - position.get("last_env_time", 0) <= DEVICE_READINGS_ENV_WINDOW
+                if recent_env and self._should_publish_telemetry(region):
+                    # Over 100 is Meshtastic's "on external power or charging", stored as sent
+                    if dm.HasField("battery_level"):
+                        readings.append(("battery_level", dm.battery_level, "%"))
+                    if dm.voltage > 0:
+                        readings.append(("voltage", round(dm.voltage, 3), "V"))
 
             if telemetry.HasField("environment_metrics") and self._should_publish_telemetry(region):
                 self.stats[region]["environmental"] += 1
                 em = telemetry.environment_metrics
-
-                if not (hasattr(telemetry, "time") and telemetry.time):
-                    return
-
-                timestamp = telemetry.time
-                current_time = int(time.time())
-                time_delta = timestamp - current_time
-
-                # Future timestamp check
-                if time_delta > FUTURE_TIMESTAMP_TOLERANCE:
-                    if time_delta > 86400:
-                        delta_str = f"{time_delta / 86400:.1f} days"
-                    elif time_delta > 3600:
-                        delta_str = f"{time_delta / 3600:.1f} hours"
-                    elif time_delta > 60:
-                        delta_str = f"{time_delta / 60:.1f} minutes"
-                    else:
-                        delta_str = f"{time_delta} seconds"
-
-                    node_name = node_id
-                    if node_id in self.stats[region]["positions"]:
-                        node_name = self.stats[region]["positions"][node_id].get("name") or node_id
-
-                    self.ft_logger.warning(
-                        "FUTURE_TIMESTAMP | node=%s | node_id=%s | region=%s | ahead=%s",
-                        node_name, node_id, region, delta_str,
-                    )
-                    return
-
-                has_position = node_id in self.stats[region]["positions"]
+                if em.temperature != 0:
+                    readings.append(("temperature", em.temperature, "°C"))
+                if em.relative_humidity != 0:
+                    readings.append(("humidity", em.relative_humidity, "%"))
+                if em.barometric_pressure != 0:
+                    readings.append(("pressure", em.barometric_pressure, "hPa"))
                 self.logger.info(
                     "ENVIRONMENT_TELEMETRY | node=%s | region=%s | temp=%s | humidity=%s | "
                     "pressure=%s | has_position=%s",
                     node_id, region, em.temperature, em.relative_humidity,
-                    em.barometric_pressure, has_position,
+                    em.barometric_pressure, node_id in self.stats[region]["positions"],
                 )
 
-                if em.temperature != 0:
-                    self.process_reading(region, node_id, "temperature", em.temperature, "°C", timestamp)
-                if em.relative_humidity != 0:
-                    self.process_reading(region, node_id, "humidity", em.relative_humidity, "%", timestamp)
-                if em.barometric_pressure != 0:
-                    self.process_reading(region, node_id, "pressure", em.barometric_pressure, "hPa", timestamp)
+            if not readings or not telemetry.time:
+                return
+
+            timestamp = telemetry.time
+            current_time = int(time.time())
+            time_delta = timestamp - current_time
+
+            # Future timestamp check
+            if time_delta > FUTURE_TIMESTAMP_TOLERANCE:
+                if time_delta > 86400:
+                    delta_str = f"{time_delta / 86400:.1f} days"
+                elif time_delta > 3600:
+                    delta_str = f"{time_delta / 3600:.1f} hours"
+                elif time_delta > 60:
+                    delta_str = f"{time_delta / 60:.1f} minutes"
+                else:
+                    delta_str = f"{time_delta} seconds"
+
+                node_name = node_id
+                if node_id in self.stats[region]["positions"]:
+                    node_name = self.stats[region]["positions"][node_id].get("name") or node_id
+
+                self.ft_logger.warning(
+                    "FUTURE_TIMESTAMP | node=%s | node_id=%s | region=%s | ahead=%s",
+                    node_name, node_id, region, delta_str,
+                )
+                return
+
+            for reading_type, value, unit in readings:
+                self.process_reading(region, node_id, reading_type, value, unit, timestamp)
 
         except Exception as e:
             self.logger.error("Error parsing telemetry for %s: %s", node_id, e)
